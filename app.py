@@ -452,9 +452,4 @@ if effective_input:
 
 ### 貼完後只要做這兩件事
 
-1. **存檔 `app.py`**（也順便確認 `requirements.txt` 裡有 `supabase`）。
-2. **到終端機推上 GitHub**：
-   ```bash
-   git add .
-   git commit -m "Sync app.py with vincent_saves JSONB storage"
-   git push
+
