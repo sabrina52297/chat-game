@@ -52,6 +52,9 @@ st.markdown(
 # ==========================================
 # 2. 金鑰與 Supabase 輔助
 # ==========================================
+DEFAULT_SCENE = "市區一家安靜的午后咖啡廳靠窗位置"
+
+
 def get_secret(key: str, default: str = "") -> str:
     try:
         if key in st.secrets and st.secrets[key]:
@@ -67,44 +70,64 @@ def get_gemini_api_key(manual_key: str = "") -> str:
     return get_secret("GEMINI_API_KEY", "")
 
 
-def try_load_supabase_save(player_id: str = "default_player"):
+def get_save_key() -> str:
+    raw = st.query_params.get("save", "default_player")
+    return str(raw).strip() or "default_player"
+
+
+def try_load_supabase_save(save_key: str | None = None):
+    key_id = save_key or get_save_key()
     url = get_secret("SUPABASE_URL")
     key = get_secret("SUPABASE_KEY")
     if not url or not key:
         return None
     try:
         from supabase import create_client
+
         sb = create_client(url, key)
-        res = sb.table("vincent_saves").select("*").eq("player_id", player_id).execute()
-        if res.data and len(res.data) > 0:
-            row = res.data[0]
+        res = (
+            sb.table("vincent_saves")
+            .select("data")
+            .eq("save_key", key_id)
+            .limit(1)
+            .execute()
+        )
+        if res.data and isinstance(res.data[0].get("data"), dict):
+            d = res.data[0]["data"]
+            msgs = d.get("messages", [])
+            if isinstance(msgs, str):
+                msgs = json.loads(msgs)
             return {
-                "affection": int(row.get("affection", 5)),
-                "familiarity": int(row.get("familiarity", 5)),
-                "scene": row.get("scene", "市區一家安靜的午后咖啡廳靠窗位置"),
-                "messages": json.loads(row.get("messages_json", "[]")),
+                "affection": int(d.get("affection", 5)),
+                "familiarity": int(d.get("familiarity", 5)),
+                "scene": d.get("scene", DEFAULT_SCENE),
+                "messages": msgs,
             }
     except Exception:
         return None
     return None
 
 
-def try_save_supabase(state_dict: dict, player_id: str = "default_player"):
+def try_save_supabase(state_dict: dict, save_key: str | None = None):
+    key_id = save_key or get_save_key()
     url = get_secret("SUPABASE_URL")
     key = get_secret("SUPABASE_KEY")
     if not url or not key:
         return
     try:
         from supabase import create_client
+
         sb = create_client(url, key)
         payload = {
-            "player_id": player_id,
-            "affection": int(state_dict["affection"]),
-            "familiarity": int(state_dict["familiarity"]),
-            "scene": state_dict["scene"],
-            "messages_json": json.dumps(state_dict["messages"], ensure_ascii=False),
+            "save_key": key_id,
+            "data": {
+                "affection": int(state_dict["affection"]),
+                "familiarity": int(state_dict["familiarity"]),
+                "scene": state_dict["scene"],
+                "messages": state_dict["messages"],
+            },
         }
-        sb.table("vincent_saves").upsert(payload, on_conflict="player_id").execute()
+        sb.table("vincent_saves").upsert(payload, on_conflict="save_key").execute()
     except Exception:
         pass
 
@@ -155,7 +178,7 @@ def get_stage_rules(score: int) -> str:
         return """
 【目前處於：階段四（81–100分｜確認關係／戀人）】
 - 關係已確認且深厚，允許自然流露親密稱呼、專屬儀式感、私下反差與較直接的在意。
-- 仍維持周言身沉穩低沉的嗓音與溫柔縱容的氣質，在對方坦率表達需要、依戀或親近時給予回應，但尊重界線與舒適感。
+- 仍維持周言深沉穩低沉的嗓音與溫柔縱容的氣質，在對方坦率表達需要、依戀或親近時給予回應，但尊重界線與舒適感。
 """
 
 
@@ -163,39 +186,42 @@ def get_stage_rules(score: int) -> str:
 # 4. 存檔初始化與重置
 # ==========================================
 DEFAULT_OPENING = "（指節輕輕推了一下腕錶邊緣，抬眼看向你時目光沉靜而有禮，嗓音低沉平穩）你好，我是周言深，英文名 Vincent。我們之前見過嗎？"
-DEFAULT_SCENE = "市區一家安靜的午后咖啡廳靠窗位置"
 
 
 def init_state():
     if "initialized" not in st.session_state:
-        saved = try_load_supabase_save()
+        save_key = get_save_key()
+        saved = try_load_supabase_save(save_key)
         if saved and saved.get("messages"):
             st.session_state.affection = saved["affection"]
             st.session_state.familiarity = saved["familiarity"]
             st.session_state.scene = saved["scene"]
             st.session_state.messages = saved["messages"]
+            st.session_state.last_feedback = f"已載入存檔「{save_key}」（心動 {st.session_state.affection} / 熟悉 {st.session_state.familiarity}）。"
         else:
             st.session_state.affection = 5
             st.session_state.familiarity = 5
             st.session_state.scene = DEFAULT_SCENE
             st.session_state.messages = [{"role": "assistant", "content": DEFAULT_OPENING, "os": ""}]
-        st.session_state.last_feedback = "已載入初次相遇存檔（心動 5 / 熟悉 5）。"
+            st.session_state.last_feedback = f"已建立新存檔「{save_key}」（心動 5 / 熟悉 5）。"
         st.session_state.initialized = True
 
 
 def reset_save():
+    save_key = get_save_key()
     st.session_state.affection = 5
     st.session_state.familiarity = 5
     st.session_state.scene = DEFAULT_SCENE
     st.session_state.messages = [{"role": "assistant", "content": DEFAULT_OPENING, "os": ""}]
-    st.session_state.last_feedback = "已重置存檔，從初次相遇重新開始（心動 5 / 熟悉 5）。"
+    st.session_state.last_feedback = f"已重置存檔「{save_key}」，從初次相遇重新開始（心動 5 / 熟悉 5）。"
     try_save_supabase(
         {
             "affection": 5,
             "familiarity": 5,
             "scene": DEFAULT_SCENE,
             "messages": st.session_state.messages,
-        }
+        },
+        save_key,
     )
 
 
@@ -245,6 +271,7 @@ with st.sidebar:
         st.caption("已進入最高階段")
 
     st.caption(f"📍 當前場景：{st.session_state.scene}")
+    st.caption(f"💾 存檔代號：`{get_save_key()}`")
 
     st.divider()
     show_os = st.toggle("💭 顯示內心小劇場（OS）", value=False)
@@ -267,7 +294,7 @@ with st.sidebar:
 score, stage_name, next_label, gap = get_stage_info(
     st.session_state.affection, st.session_state.familiarity
 )
-st.markdown(f"### 周言深 Vincent")
+st.markdown("### 周言深 Vincent")
 st.caption(
     f"{stage_name} ｜ ❤️ 心動 {st.session_state.affection}/100 ｜ 🤝 熟悉 {st.session_state.familiarity}/100 ｜ 📍 {st.session_state.scene}"
 )
@@ -330,7 +357,7 @@ if effective_input:
         transition_instruction = f"""
 【轉場指令生效】
 玩家要求轉場至新情境：「{parsed["transition_target"]}」。
-請先用一兩句簡潔自然的話為前一段情境收尾，接著無縫切入新時間／地點／氣氛，並根據目前關係階段做出符合周言身性格的反應。
+請先用一兩句簡潔自然的話為前一段情境收尾，接著無縫切入新時間／地點／氣氛，並根據目前關係階段做出符合周言深性格的反應。
 """
 
     system_prompt = f"""
@@ -364,7 +391,7 @@ if effective_input:
 
 請只輸出嚴格的 JSON 格式，不要加 markdown 標記或額外說明文字：
 {{
-  "reply": "周言身的回覆內容（含動作描寫與台詞）",
+  "reply": "周言深的回覆內容（含動作描寫與台詞）",
   "os": "周言身當下的內心小劇場（一句簡短OS，符合當前階段克制或在意程度）",
   "affection_delta": 0,
   "familiarity_delta": 1,
@@ -415,8 +442,19 @@ if effective_input:
                         "familiarity": st.session_state.familiarity,
                         "scene": st.session_state.scene,
                         "messages": st.session_state.messages,
-                    }
+                    },
+                    get_save_key(),
                 )
                 st.rerun()
             except Exception as e:
                 st.error(f"回覆發生錯誤：{e}")
+```[cite: 2]
+
+### 貼完後只要做這兩件事
+
+1. **存檔 `app.py`**（也順便確認 `requirements.txt` 裡有 `supabase`）。
+2. **到終端機推上 GitHub**：
+   ```bash
+   git add .
+   git commit -m "Sync app.py with vincent_saves JSONB storage"
+   git push
