@@ -1,0 +1,4 @@
+streamlit
+google-genai
+psycopg2-binary
+supabase
