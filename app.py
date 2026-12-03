@@ -448,8 +448,3 @@ if effective_input:
                 st.rerun()
             except Exception as e:
                 st.error(f"回覆發生錯誤：{e}")
-```[cite: 2]
-
-### 貼完後只要做這兩件事
-
-
